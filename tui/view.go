@@ -52,6 +52,7 @@ const (
 	speedCols  = 8
 	etaCols    = 7
 	numCols    = 3
+	hostCols   = 10
 )
 
 func (m Model) View() string {
@@ -78,6 +79,8 @@ func (m Model) View() string {
 		return overlayCenter(base, m.renderChoiceModal(), m.width, m.height)
 	case modeWarn:
 		return overlayCenter(base, m.renderWarnModal(), m.width, m.height)
+	case modeInstalling:
+		return overlayCenter(base, m.renderInstallingModal(), m.width, m.height)
 	}
 	return base
 }
@@ -169,11 +172,32 @@ func (m Model) renderHeader() string {
 	}
 	s := fmt.Sprintf("  shellscheduler   pool:%d   run:%d  paused:%d  blocked:%d  queued:%d  draft:%d",
 		m.poolSize, run, paused, blocked, queued, draft)
+	// Append host connection dots.
+	if len(m.hosts) > 0 {
+		s += "   "
+		for _, h := range m.hosts {
+			st := m.hostStatus[h.ID]
+			dot := "○"
+			if st == "connected" {
+				dot = "●"
+			} else if st == "installing" || st == "connecting" {
+				dot = "◌"
+			}
+			s += dot + h.Alias + " "
+		}
+	}
 	return sHeader.Render(layout.PadRight(s, m.width))
+}
+
+func (m Model) hasRemoteHosts() bool {
+	return len(m.hosts) > 0
 }
 
 func (m Model) labelWidth() int {
 	fixed := 2 + numCols + 2 + statusCols + 2 + depsCols + 2 + progCols + 2 + speedCols + 2 + etaCols + 2
+	if m.hasRemoteHosts() {
+		fixed += hostCols + 2
+	}
 	w := m.width - fixed
 	if w < 20 {
 		return 20
@@ -186,15 +210,29 @@ func (m Model) labelWidth() int {
 
 func (m Model) renderColHeaders() string {
 	lw := m.labelWidth()
-	s := fmt.Sprintf("  %*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
-		numCols, "#",
-		statusCols, "STATUS",
-		lw, "TASK",
-		depsCols, "DEPS",
-		progCols, "PROGRESS",
-		speedCols, "SPEED",
-		etaCols, "ETA",
-	)
+	var s string
+	if m.hasRemoteHosts() {
+		s = fmt.Sprintf("  %*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+			numCols, "#",
+			statusCols, "STATUS",
+			hostCols, "HOST",
+			lw, "TASK",
+			depsCols, "DEPS",
+			progCols, "PROGRESS",
+			speedCols, "SPEED",
+			etaCols, "ETA",
+		)
+	} else {
+		s = fmt.Sprintf("  %*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+			numCols, "#",
+			statusCols, "STATUS",
+			lw, "TASK",
+			depsCols, "DEPS",
+			progCols, "PROGRESS",
+			speedCols, "SPEED",
+			etaCols, "ETA",
+		)
+	}
 	return sColHdr.Render(layout.PadRight(s, m.width))
 }
 
@@ -227,8 +265,18 @@ func (m Model) renderRow(idx int, t *store.Task) string {
 	spd := layout.PadRight(renderSpeed(t), speedCols)
 	eta := layout.PadRight(renderETA(t), etaCols)
 
-	row := fmt.Sprintf("  %s %s  %s  %s  %s  %s  %s  %s",
-		cur, num, statusStr, label, depsStr, prog, spd, eta)
+	var row string
+	if m.hasRemoteHosts() {
+		hostStr := layout.PadRight(layout.Truncate(m.hostAlias(t.HostID), hostCols), hostCols)
+		if t.HostID != "" {
+			hostStr = sDim.Render(hostStr)
+		}
+		row = fmt.Sprintf("  %s %s  %s  %s  %s  %s  %s  %s  %s",
+			cur, num, statusStr, hostStr, label, depsStr, prog, spd, eta)
+	} else {
+		row = fmt.Sprintf("  %s %s  %s  %s  %s  %s  %s  %s",
+			cur, num, statusStr, label, depsStr, prog, spd, eta)
+	}
 
 	if t.ErrMsg != "" {
 		row += "  " + sError.Render(layout.Truncate(t.ErrMsg, 35))
@@ -262,6 +310,13 @@ func (m Model) renderFooter() string {
 		return sDim.Render("  [esc] close")
 	case modeDAG:
 		return sDim.Render("  [esc] close dag view")
+	case modeHostAlias:
+		return sPrompt.Render("  new host alias › ") + m.cmdInput.View() + "  " + sDim.Render("[esc] cancel")
+	case modeHostSSHAddr:
+		return sPrompt.Render("  SSH address › ") + m.cmdInput.View() + "  " + sDim.Render("[esc] cancel")
+	case modeInstalling:
+		return sPrompt.Render("  installing " + m.installHostAlias + " › ") +
+			sDim.Render(m.installMsg) + "  " + sDim.Render("[esc] close")
 	default:
 		return sDim.Render("  [j/k] navigate  [J/K] reorder  [?] menu")
 	}
@@ -688,6 +743,36 @@ func (m Model) renderErrorBox() string {
 		lines = append(lines, raw)
 	}
 	return layout.Box(lines, maxW+2, sError, sBorder)
+}
+
+// ── Installing modal ──────────────────────────────────────────────────────────
+
+func (m Model) renderInstallingModal() string {
+	boxW := 52
+	title := " Installing " + m.installHostAlias + " "
+	pad := boxW - layout.Width(title)
+	if pad < 0 {
+		pad = 0
+	}
+	var b strings.Builder
+	b.WriteString(sBorder.Render("┌"))
+	b.WriteString(sHeader.Render(title))
+	b.WriteString(sBorder.Render(strings.Repeat("─", pad) + "┐"))
+	b.WriteRune('\n')
+
+	msgLine := layout.PadRight("  "+layout.Truncate(m.installMsg, boxW-2), boxW)
+	b.WriteString(sBorder.Render("│"))
+	b.WriteString(sDim.Render(msgLine))
+	b.WriteString(sBorder.Render("│"))
+	b.WriteRune('\n')
+
+	hint := layout.PadRight("  [esc] dismiss", boxW)
+	b.WriteString(sBorder.Render("│"))
+	b.WriteString(sDim.Render(hint))
+	b.WriteString(sBorder.Render("│"))
+	b.WriteRune('\n')
+	b.WriteString(sBorder.Render("└" + strings.Repeat("─", boxW) + "┘"))
+	return b.String()
 }
 
 // overlayCenter places overlay content centered over base.

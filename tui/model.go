@@ -3,6 +3,7 @@ package tui
 import (
 	"bufio"
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"strconv"
@@ -31,7 +32,10 @@ const (
 	modeWarn            // pre-commit warning modal
 	modeError
 	modeDAG
-	modeDep // dependency editor
+	modeDep         // dependency editor
+	modeHostAlias   // step 1 of add-host: enter alias
+	modeHostSSHAddr // step 2 of add-host: enter SSH address
+	modeInstalling  // showing install progress overlay
 )
 
 // choiceItem is one entry in the generic choice modal.
@@ -48,11 +52,13 @@ type Model struct {
 	client  *Client
 	scanner *bufio.Scanner
 
-	tasks     []*store.Task
-	templates []*store.Template
-	poolSize  int
-	cursor    int
-	mode      mode
+	tasks      []*store.Task
+	templates  []*store.Template
+	hosts      []*store.Host
+	hostStatus map[string]string // hostID → "connected"|"offline"|"installing"|"connecting"
+	poolSize   int
+	cursor     int
+	mode       mode
 
 	// text inputs
 	cmdInput  textinput.Model
@@ -86,6 +92,13 @@ type Model struct {
 	// template being named/renamed or having its command edited (modeTemplateName / modeTemplateEditCmd)
 	pendingTemplate *store.Template
 
+	// host being added (modeHostAlias / modeHostSSHAddr)
+	pendingHost *store.Host
+
+	// install progress overlay
+	installHostAlias string
+	installMsg       string
+
 	// choiceOnEsc overrides ESC in modeChoice (e.g. back to parent modal).
 	// Cleared after use; nil means ESC → modeNormal.
 	choiceOnEsc func(*Model) tea.Cmd
@@ -118,14 +131,16 @@ func New(client *Client, scanner *bufio.Scanner) Model {
 	wi.Width = 50
 
 	return Model{
-		client:    client,
-		scanner:   scanner,
-		tasks:     []*store.Task{},
-		templates: []*store.Template{},
-		logLines:  make(map[string][]string),
-		cmdInput:  ci,
-		poolInput: pi,
-		wdInput:   wi,
+		client:     client,
+		scanner:    scanner,
+		tasks:      []*store.Task{},
+		templates:  []*store.Template{},
+		hosts:      []*store.Host{},
+		hostStatus: make(map[string]string),
+		logLines:   make(map[string][]string),
+		cmdInput:   ci,
+		poolInput:  pi,
+		wdInput:    wi,
 	}
 }
 
@@ -169,6 +184,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateDep(msg)
 		case modeWarn:
 			return m.updateWarn(msg)
+		case modeHostAlias:
+			return m.updateHostAlias(msg)
+		case modeHostSSHAddr:
+			return m.updateHostSSHAddr(msg)
+		case modeInstalling:
+			if key.Matches(msg, keys.Escape) {
+				m.mode = modeNormal
+			}
+			return m, nil
 		case modeError, modeDAG:
 			if key.Matches(msg, keys.Escape) || key.Matches(msg, keys.Quit) {
 				m.mode = modeNormal
@@ -189,6 +213,12 @@ func (m Model) handleEvent(evt daemon.Evt) (tea.Model, tea.Cmd) {
 		if evt.Templates != nil {
 			m.templates = evt.Templates
 		}
+		if evt.Hosts != nil {
+			m.hosts = evt.Hosts
+		}
+		for id, status := range evt.HostStatus {
+			m.hostStatus[id] = status
+		}
 		m.clampCursor()
 
 	case daemon.EvtTaskUpdate:
@@ -197,6 +227,26 @@ func (m Model) handleEvent(evt daemon.Evt) (tea.Model, tea.Cmd) {
 			if evt.PoolSize > 0 {
 				m.poolSize = evt.PoolSize
 			}
+		}
+
+	case daemon.EvtHostStatus:
+		for id, status := range evt.HostStatus {
+			m.hostStatus[id] = status
+		}
+		// Update install overlay if we're watching this host.
+		if evt.Msg != "" {
+			for _, h := range m.hosts {
+				if h.ID == evt.HostID {
+					if m.mode == modeInstalling && m.installHostAlias == h.Alias {
+						m.installMsg = evt.Msg
+					}
+					break
+				}
+			}
+		}
+		// Auto-close installing overlay when connected.
+		if st := evt.HostStatus[evt.HostID]; st == daemon.HostConnected && m.mode == modeInstalling {
+			m.mode = modeNormal
 		}
 
 	case daemon.EvtLogLine:
@@ -1118,4 +1168,210 @@ func (m Model) taskNum(id string) string {
 		}
 	}
 	return "?"
+}
+
+// hostAlias returns the display alias for a hostID (or "local" for empty).
+func (m Model) hostAlias(hostID string) string {
+	if hostID == "" {
+		return "local"
+	}
+	for _, h := range m.hosts {
+		if h.ID == hostID {
+			return h.Alias
+		}
+	}
+	return hostID
+}
+
+// ── Host add modes ────────────────────────────────────────────────────────────
+
+func (m Model) updateHostAlias(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, keys.Confirm):
+		alias := strings.TrimSpace(m.cmdInput.Value())
+		if alias == "" {
+			m.mode = modeNormal
+			m.cmdInput.Blur()
+			return m, nil
+		}
+		m.pendingHost.Alias = alias
+		m.cmdInput.SetValue("")
+		m.cmdInput.Placeholder = "user@host  (e.g. pi@192.168.1.100)"
+		m.mode = modeHostSSHAddr
+		return m, m.cmdInput.Focus()
+	case key.Matches(msg, keys.Escape):
+		m.pendingHost = nil
+		m.mode = modeNormal
+		m.cmdInput.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.cmdInput, cmd = m.cmdInput.Update(msg)
+	return m, cmd
+}
+
+func (m Model) updateHostSSHAddr(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, keys.Confirm):
+		addr := strings.TrimSpace(m.cmdInput.Value())
+		m.cmdInput.Blur()
+		m.cmdInput.Placeholder = "command…"
+		if addr == "" || m.pendingHost == nil {
+			m.pendingHost = nil
+			m.mode = modeNormal
+			return m, nil
+		}
+		m.pendingHost.SSHAddr = addr
+		h := m.pendingHost
+		m.pendingHost = nil
+		m.mode = modeNormal
+		_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddHost, Host: h})
+		return m, nil
+	case key.Matches(msg, keys.Escape):
+		m.pendingHost = nil
+		m.mode = modeNormal
+		m.cmdInput.Blur()
+		m.cmdInput.Placeholder = "command…"
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.cmdInput, cmd = m.cmdInput.Update(msg)
+	return m, cmd
+}
+
+// ── Host Manager ──────────────────────────────────────────────────────────────
+
+func (m *Model) setupHostManager() {
+	items := make([]choiceItem, 0, len(m.hosts)+4)
+
+	if len(m.hosts) > 0 {
+		items = append(items, hdr(fmt.Sprintf("%-12s  %-22s  %s", "ALIAS", "SSH ADDRESS", "STATUS")))
+	}
+
+	for i, h := range m.hosts {
+		host := h
+		status := m.hostStatus[h.ID]
+		if status == "" {
+			status = "unknown"
+		}
+		aliasField := layout.Truncate(h.Alias, 12)
+		addrField := layout.Truncate(h.SSHAddr, 22)
+		items = append(items, choiceItem{
+			Key:   fmt.Sprintf("%d", (i+1)%10),
+			Label: fmt.Sprintf("%-12s  %-22s  %s", aliasField, addrField, status),
+			onSelect: func(m *Model) tea.Cmd {
+				m.setupHostActions(host)
+				return nil
+			},
+		})
+	}
+
+	items = append(items, sep())
+	items = append(items, choiceItem{
+		Key:   "a",
+		Label: "add new host…",
+		onSelect: func(m *Model) tea.Cmd {
+			m.pendingHost = &store.Host{
+				ID:         newHostID(),
+				DaemonPort: 8787,
+				Token:      newHostID() + newHostID(),
+			}
+			m.cmdInput.SetValue("")
+			m.cmdInput.Placeholder = "alias  (e.g. server1, home-nas)"
+			m.mode = modeHostAlias
+			return m.cmdInput.Focus()
+		},
+	})
+	items = append(items, choiceItem{
+		Key:   "q",
+		Label: "close",
+		onSelect: func(m *Model) tea.Cmd {
+			m.mode = modeNormal
+			return nil
+		},
+	})
+
+	m.choiceTitle = fmt.Sprintf("Remote Hosts (%d)", len(m.hosts))
+	m.choiceInfo = nil
+	m.choiceDanger = false
+	m.choiceOnEsc = nil
+	m.choiceItems = items
+	m.choiceCursor = firstSelectable(items)
+	m.mode = modeChoice
+}
+
+func (m *Model) setupHostActions(h *store.Host) {
+	status := m.hostStatus[h.ID]
+	m.choiceOnEsc = func(m *Model) tea.Cmd {
+		m.setupHostManager()
+		return nil
+	}
+	m.choiceTitle = h.Alias + "  (" + h.SSHAddr + ")"
+	m.choiceInfo = nil
+	m.choiceDanger = false
+	m.choiceCursor = 0
+
+	items := []choiceItem{}
+
+	if status == daemon.HostOffline || status == "" || status == "unknown" {
+		items = append(items, choiceItem{
+			Key:   "i",
+			Label: "install daemon via SSH…",
+			onSelect: func(m *Model) tea.Cmd {
+				m.installHostAlias = h.Alias
+				m.installMsg = "starting…"
+				m.mode = modeInstalling
+				_ = m.client.Send(daemon.Cmd{Type: daemon.CmdInstallHost, ID: h.ID})
+				return nil
+			},
+		})
+		items = append(items, choiceItem{
+			Key:   "r",
+			Label: "retry connection",
+			onSelect: func(m *Model) tea.Cmd {
+				_ = m.client.Send(daemon.Cmd{Type: daemon.CmdInstallHost, ID: h.ID})
+				m.mode = modeNormal
+				return nil
+			},
+		})
+	}
+
+	items = append(items, choiceItem{
+		Key:    "d",
+		Label:  "remove host",
+		Danger: true,
+		onSelect: func(m *Model) tea.Cmd {
+			_ = m.client.Send(daemon.Cmd{Type: daemon.CmdRemoveHost, ID: h.ID})
+			for i, hh := range m.hosts {
+				if hh.ID == h.ID {
+					m.hosts = append(m.hosts[:i], m.hosts[i+1:]...)
+					break
+				}
+			}
+			m.setupHostManager()
+			return nil
+		},
+	})
+	items = append(items, sep())
+	items = append(items, choiceItem{
+		Key:   "q",
+		Label: "← back to list",
+		onSelect: func(m *Model) tea.Cmd {
+			m.setupHostManager()
+			return nil
+		},
+	})
+
+	m.choiceItems = items
+	m.mode = modeChoice
+}
+
+// newHostID generates a random 8-char identifier for a new host or token.
+func newHostID() string {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 8)
+	for i := range b {
+		b[i] = chars[rand.Intn(len(chars))]
+	}
+	return string(b)
 }

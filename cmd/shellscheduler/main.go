@@ -19,13 +19,31 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "daemon" {
-		runDaemon()
+		runDaemon(os.Args[2:])
 		return
 	}
 	runTUI()
 }
 
-func runDaemon() {
+func runDaemon(args []string) {
+	var tcpPort int
+	var token string
+
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--tcp-port":
+			if i+1 < len(args) {
+				i++
+				fmt.Sscanf(args[i], "%d", &tcpPort)
+			}
+		case "--token":
+			if i+1 < len(args) {
+				i++
+				token = args[i]
+			}
+		}
+	}
+
 	dataDir := store.DataDir()
 	logDir := store.LogDir()
 
@@ -44,8 +62,8 @@ func runDaemon() {
 		state.PoolSize = 2
 	}
 
-	// Use a pointer-to-pointer so closures can reference dmn after it's created.
 	var schedRef *scheduler.Scheduler
+	var dmnRef *daemon.Daemon
 
 	saveState := func() {
 		if schedRef == nil {
@@ -53,10 +71,18 @@ func runDaemon() {
 		}
 		tasks, pool := schedRef.Snapshot()
 		templates := schedRef.Templates()
-		_ = st.Save(&store.State{Tasks: tasks, PoolSize: pool, Templates: templates})
+		hosts := []*store.Host{}
+		if dmnRef != nil {
+			hosts = dmnRef.Hosts()
+		}
+		_ = st.Save(&store.State{
+			Tasks:     tasks,
+			PoolSize:  pool,
+			Templates: templates,
+			Hosts:     hosts,
+		})
 	}
 
-	var dmnRef *daemon.Daemon
 	broadcast := func(ev scheduler.Event) {
 		if dmnRef != nil {
 			dmnRef.Broadcast(ev)
@@ -69,8 +95,18 @@ func runDaemon() {
 	schedRef = sched
 
 	sockPath := store.SocketPath()
-	dmn := daemon.New(sched, st, sockPath)
+	dmn := daemon.New(sched, st, sockPath, token, state.Hosts, saveState)
 	dmnRef = dmn
+
+	// Start TCP listener if a port was specified.
+	if tcpPort > 0 {
+		addr := fmt.Sprintf(":%d", tcpPort)
+		go func() {
+			if err := dmn.RunTCP(addr); err != nil {
+				fmt.Fprintln(os.Stderr, "tcp listener:", err)
+			}
+		}()
+	}
 
 	if err := dmn.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "daemon:", err)
@@ -81,14 +117,12 @@ func runDaemon() {
 func runTUI() {
 	sockPath := store.SocketPath()
 
-	// Start daemon if not running.
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		if startErr := startDaemon(); startErr != nil {
 			fmt.Fprintln(os.Stderr, "could not start daemon:", startErr)
 			os.Exit(1)
 		}
-		// Wait for daemon to be ready.
 		for i := 0; i < 20; i++ {
 			time.Sleep(100 * time.Millisecond)
 			conn, err = net.Dial("unix", sockPath)
@@ -106,7 +140,6 @@ func runTUI() {
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
 
-	// Subscribe to events.
 	if err := client.Send(daemon.Cmd{Type: daemon.CmdSubscribe}); err != nil {
 		fmt.Fprintln(os.Stderr, "subscribe:", err)
 		os.Exit(1)

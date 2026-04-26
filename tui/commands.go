@@ -201,6 +201,10 @@ func (m *Model) normalCmds() []UICmd {
 
 	// ── Configuration ────────────────────────────────────────────────────────
 	add(uiSep())
+	add(UICmd{Key: "H", Label: fmt.Sprintf("remote hosts…  (%d configured)", len(m.hosts)), Exec: func(m *Model) tea.Cmd {
+		m.setupHostManager()
+		return nil
+	}})
 	add(UICmd{Key: "P", Label: fmt.Sprintf("pool size  (now: %d)", m.poolSize), Exec: func(m *Model) tea.Cmd {
 		m.mode = modePool
 		m.poolInput.SetValue(strconv.Itoa(m.poolSize))

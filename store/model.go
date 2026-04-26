@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 type Status int
 
@@ -59,6 +63,37 @@ type RetryConfig struct {
 	Delay time.Duration `json:"delay"`
 }
 
+// Host represents a remote machine running a shellscheduler daemon.
+type Host struct {
+	ID          string `json:"id"`
+	Alias       string `json:"alias"`
+	SSHAddr     string `json:"ssh_addr"`              // "user@host" or "user@host:22"
+	DaemonPort  int    `json:"daemon_port"`            // TCP port, default 8787
+	Token       string `json:"token"`                  // shared secret (auto-generated)
+	InstallPath string `json:"install_path,omitempty"` // default ~/.local/bin/shellscheduler
+}
+
+func (h *Host) EffectivePort() int {
+	if h.DaemonPort > 0 {
+		return h.DaemonPort
+	}
+	return 8787
+}
+
+// TCPAddr returns host:port for the daemon's TCP listener.
+// The SSH port (if present in SSHAddr) is stripped; only the hostname is used.
+func (h *Host) TCPAddr() string {
+	hostPart := h.SSHAddr
+	if at := strings.LastIndex(hostPart, "@"); at >= 0 {
+		hostPart = hostPart[at+1:]
+	}
+	// strip ssh port suffix if user wrote "user@host:22"
+	if colon := strings.LastIndex(hostPart, ":"); colon >= 0 {
+		hostPart = hostPart[:colon]
+	}
+	return fmt.Sprintf("%s:%d", hostPart, h.EffectivePort())
+}
+
 type Task struct {
 	// Definition (set at creation, immutable after)
 	ID          string            `json:"id"`
@@ -72,6 +107,7 @@ type Task struct {
 	Retry       RetryConfig       `json:"retry,omitempty"`
 	ProgressCfg *ProgressCfg      `json:"progress_cfg,omitempty"`
 	OnFail      FailPolicy        `json:"on_fail,omitempty"`
+	HostID      string            `json:"host_id,omitempty"` // empty = local
 
 	// Runtime state (mutable, persisted)
 	Status     Status        `json:"status"`
@@ -109,4 +145,5 @@ type State struct {
 	Tasks     []*Task     `json:"tasks"`
 	PoolSize  int         `json:"pool_size"`
 	Templates []*Template `json:"templates,omitempty"`
+	Hosts     []*Host     `json:"hosts,omitempty"`
 }
