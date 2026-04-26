@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"shellscheduler/store"
+	"moonshell/store"
 )
 
 // ForCommand selects the best Strategy for a command string.

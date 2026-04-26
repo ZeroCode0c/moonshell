@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net"
 
-	"shellscheduler/daemon"
+	"moonshell/daemon"
 	tea "github.com/charmbracelet/bubbletea"
 )
 

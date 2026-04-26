@@ -13,9 +13,9 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"shellscheduler/daemon"
-	"shellscheduler/store"
-	"shellscheduler/tui/layout"
+	"moonshell/daemon"
+	"moonshell/store"
+	"moonshell/tui/layout"
 )
 
 type mode int
@@ -743,7 +743,7 @@ func (m Model) openMenuModal() (tea.Model, tea.Cmd) {
 		})
 	}
 
-	title := "shellscheduler"
+	title := "moonshell"
 	if len(m.tasks) > 0 {
 		t := m.tasks[m.cursor]
 		title = "#" + m.taskNum(t.ID) + " " + t.DisplayName()

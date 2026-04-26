@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	execpkg "shellscheduler/exec"
-	"shellscheduler/progress"
-	"shellscheduler/store"
-	"shellscheduler/tasklog"
+	execpkg "moonshell/exec"
+	"moonshell/progress"
+	"moonshell/store"
+	"moonshell/tasklog"
 )
 
 // Event is emitted whenever task state changes.

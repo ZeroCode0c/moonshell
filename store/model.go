@@ -63,14 +63,14 @@ type RetryConfig struct {
 	Delay time.Duration `json:"delay"`
 }
 
-// Host represents a remote machine running a shellscheduler daemon.
+// Host represents a remote machine running a moonshell daemon.
 type Host struct {
 	ID          string `json:"id"`
 	Alias       string `json:"alias"`
 	SSHAddr     string `json:"ssh_addr"`              // "user@host" or "user@host:22"
 	DaemonPort  int    `json:"daemon_port"`            // TCP port, default 8787
 	Token       string `json:"token"`                  // shared secret (auto-generated)
-	InstallPath string `json:"install_path,omitempty"` // default ~/.local/bin/shellscheduler
+	InstallPath string `json:"install_path,omitempty"` // default ~/.local/bin/moonshell
 }
 
 func (h *Host) EffectivePort() int {

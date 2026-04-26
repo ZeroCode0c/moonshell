@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"shellscheduler/store"
+	"moonshell/store"
 )
 
 // Warning categories — used in both validate.go and view.go.

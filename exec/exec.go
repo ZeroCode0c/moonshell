@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"shellscheduler/progress"
-	"shellscheduler/store"
+	"moonshell/progress"
+	"moonshell/store"
 )
 
 // Handle allows controlling a running process group.

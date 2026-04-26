@@ -11,10 +11,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"shellscheduler/daemon"
-	"shellscheduler/scheduler"
-	"shellscheduler/store"
-	tuipkg "shellscheduler/tui"
+	"moonshell/daemon"
+	"moonshell/scheduler"
+	"moonshell/store"
+	tuipkg "moonshell/tui"
 )
 
 func main() {

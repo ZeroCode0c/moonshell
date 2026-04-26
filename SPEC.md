@@ -214,7 +214,7 @@ Para `bash -c "cmd1 | cmd2"`, bash permanece vivo como padre. `ProgressCmd.Measu
 ### Por tarea
 
 ```
-~/.local/share/shellscheduler/logs/<task-id>-<unix-timestamp>.log
+~/.local/share/moonshell/logs/<task-id>-<unix-timestamp>.log
 ```
 
 Formato — cada línea tiene prefijo de stream:
@@ -236,7 +236,7 @@ El `LogWriter` escribe en tiempo real. Al mismo tiempo notifica al scheduler ví
 ### Rutas
 
 ```
-~/.local/share/shellscheduler/
+~/.local/share/moonshell/
   daemon.sock   — Unix socket
   state.json    — estado persistente (tareas + templates + pool size)
   logs/         — logs por tarea
@@ -300,7 +300,7 @@ Al reiniciar:
 ### Layout principal
 
 ```
-┌─ shellscheduler ── pool:2 ── run:1  paused:0  blocked:1  queued:0  draft:1 ──────┐
+┌─ moonshell ── pool:2 ── run:1  paused:0  blocked:1  queued:0  draft:1 ──────┐
 │   #  STATUS       TASK                        DEPS   PROGRESS         SPEED  ETA  │
 │  ─────────────────────────────────────────────────────────────────────────────── │
 │   1  done         cp -r /src /dst              --    ████████████ 100%            │
@@ -428,8 +428,8 @@ Si hay advertencias, se muestra `modeWarn` con las categorías coloreadas. El us
 ## 11. Estructura de paquetes
 
 ```
-shellscheduler/
-  cmd/shellscheduler/
+moonshell/
+  cmd/moonshell/
     main.go           — entry point
   daemon/
     daemon.go         — loop principal, acepta conexiones

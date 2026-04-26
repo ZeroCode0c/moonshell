@@ -8,8 +8,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"shellscheduler/store"
-	"shellscheduler/tui/layout"
+	"moonshell/store"
+	"moonshell/tui/layout"
 )
 
 // ── Eldritch dark theme ───────────────────────────────────────────────────────
@@ -170,7 +170,7 @@ func (m Model) renderHeader() string {
 			draft++
 		}
 	}
-	s := fmt.Sprintf("  shellscheduler   pool:%d   run:%d  paused:%d  blocked:%d  queued:%d  draft:%d",
+	s := fmt.Sprintf("  moonshell   pool:%d   run:%d  paused:%d  blocked:%d  queued:%d  draft:%d",
 		m.poolSize, run, paused, blocked, queued, draft)
 	// Append host connection dots.
 	if len(m.hosts) > 0 {

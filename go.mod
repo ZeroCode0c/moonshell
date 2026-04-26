@@ -1,4 +1,4 @@
-module shellscheduler
+module moonshell
 
 go 1.22.0
 

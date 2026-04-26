@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"shellscheduler/store"
-	"shellscheduler/tui/layout"
+	"moonshell/store"
+	"moonshell/tui/layout"
 )
 
 func (m Model) renderDAG() string {

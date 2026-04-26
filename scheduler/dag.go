@@ -1,6 +1,6 @@
 package scheduler
 
-import "shellscheduler/store"
+import "moonshell/store"
 
 // dagReady returns true if all dependencies of t are Done.
 func dagReady(t *store.Task, byID map[string]*store.Task) bool {

@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"shellscheduler/remote"
-	"shellscheduler/scheduler"
-	"shellscheduler/store"
-	"shellscheduler/tasklog"
+	"moonshell/remote"
+	"moonshell/scheduler"
+	"moonshell/store"
+	"moonshell/tasklog"
 )
 
 // Daemon listens on a Unix socket and dispatches commands to the scheduler.

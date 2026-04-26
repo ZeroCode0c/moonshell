@@ -1,5 +1,5 @@
 // Package remote provides SSH primitives for deploying and connecting to
-// remote shellscheduler daemons. It delegates to the system ssh/scp binaries,
+// remote moonshell daemons. It delegates to the system ssh/scp binaries,
 // so user keys, known_hosts, and ~/.ssh/config are respected automatically.
 package remote
 

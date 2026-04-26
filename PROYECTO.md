@@ -57,8 +57,8 @@ Para pipelines sin archivos regulares (p.ej. `dd if=/dev/zero | dd of=/dev/null`
 ## Arquitectura
 
 ```
-shellscheduler/
-  cmd/shellscheduler/
+moonshell/
+  cmd/moonshell/
     main.go           — entry point: arranca TUI o daemon
   daemon/
     daemon.go         — loop principal, acepta conexiones del socket
@@ -173,4 +173,4 @@ shellscheduler/
 - Soporte de timeout y retry por tarea (campos en el modelo, lógica en el scheduler)
 - Estrategia `StderrRegex` para herramientas que emiten progreso por stderr (wget, curl)
 - Limpieza automática de logs antiguos
-- Comando `shellscheduler history` para ver tareas completadas
+- Comando `moonshell history` para ver tareas completadas

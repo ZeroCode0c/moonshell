@@ -7,8 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"shellscheduler/daemon"
-	"shellscheduler/store"
+	"moonshell/daemon"
+	"moonshell/store"
 )
 
 // UICmd is a user-visible action: key shortcut, label, and what to do.

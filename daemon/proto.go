@@ -1,6 +1,6 @@
 package daemon
 
-import "shellscheduler/store"
+import "moonshell/store"
 
 // Cmd is sent from TUI → daemon.
 type Cmd struct {

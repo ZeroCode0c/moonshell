@@ -55,7 +55,7 @@ func DataDir() string {
 	if err != nil {
 		base = os.Getenv("HOME") + "/.cache"
 	}
-	return filepath.Join(base, "shellscheduler")
+	return filepath.Join(base, "moonshell")
 }
 
 func LogDir() string {
