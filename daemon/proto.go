@@ -57,6 +57,7 @@ const (
 	CmdAddHost       = "AddHost"
 	CmdRemoveHost    = "RemoveHost"
 	CmdInstallHost   = "InstallHost"
+	CmdSetHost       = "SetHost"
 	CmdShutdown      = "Shutdown"
 
 	EvtStateSnapshot = "StateSnapshot"

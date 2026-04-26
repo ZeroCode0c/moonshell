@@ -337,6 +337,32 @@ func (s *Scheduler) SetDeps(id string, deps []string) {
 	s.schedule()
 }
 
+// GetTask returns a snapshot of the task with the given ID, or nil.
+func (s *Scheduler) GetTask(id string) *store.Task {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.byID[id]
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	return &cp
+}
+
+// SetHostID changes the host a DRAFT task will run on.
+func (s *Scheduler) SetHostID(id, hostID string) {
+	s.mu.Lock()
+	t := s.byID[id]
+	if t == nil || t.Status != store.StatusDraft {
+		s.mu.Unlock()
+		return
+	}
+	t.HostID = hostID
+	s.mu.Unlock()
+	s.save()
+	s.notify(t)
+}
+
 func (s *Scheduler) SetPoolSize(n int) {
 	if n < 1 {
 		n = 1

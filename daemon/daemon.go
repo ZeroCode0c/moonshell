@@ -164,8 +164,10 @@ func (d *Daemon) handleTCP(conn net.Conn) {
 // ── Command dispatch ──────────────────────────────────────────────────────────
 
 func (d *Daemon) dispatch(conn net.Conn, enc *json.Encoder, cmd Cmd) {
-	// Route commands for remote tasks to the appropriate remote daemon.
-	if cmd.ID != "" && cmd.Type != CmdRemoveHost && cmd.Type != CmdInstallHost {
+	// Route commands for tasks that already live on a remote daemon.
+	skipRouting := cmd.Type == CmdRemoveHost || cmd.Type == CmdInstallHost ||
+		cmd.Type == CmdSetHost || cmd.Type == CmdAddHost
+	if cmd.ID != "" && !skipRouting {
 		d.mu.Lock()
 		hostID := d.taskHost[cmd.ID]
 		d.mu.Unlock()
@@ -215,7 +217,18 @@ func (d *Daemon) dispatch(conn net.Conn, enc *json.Encoder, cmd Cmd) {
 			}
 		}
 
+	case CmdSetHost:
+		// Change which host a DRAFT task will run on.
+		// The task stays in the local scheduler until committed.
+		d.sched.SetHostID(cmd.ID, cmd.HostID)
+		d.broadcastState()
+
 	case CmdCommitTask:
+		// If the task has a HostID, move it to the remote daemon before committing.
+		if t := d.sched.GetTask(cmd.ID); t != nil && t.HostID != "" {
+			d.moveTaskToRemote(t)
+			return
+		}
 		d.sched.CommitTask(cmd.ID)
 	case CmdCommitAll:
 		d.sched.CommitAll()
@@ -481,6 +494,22 @@ func (d *Daemon) handleRemoteEvt(h *store.Host, rc *remoteConn, evt Evt) {
 		}
 		d.mu.Unlock()
 	}
+}
+
+// moveTaskToRemote sends a local DRAFT task to its target remote daemon,
+// then removes it from the local scheduler and commits it remotely.
+func (d *Daemon) moveTaskToRemote(t *store.Task) {
+	hostID := t.HostID
+	// Send the task definition to the remote daemon (without HostID — it's local there).
+	taskCopy := *t
+	taskCopy.HostID = ""
+	taskCopy.Status = store.StatusDraft
+	d.forwardToRemote(hostID, Cmd{Type: CmdAddTask, Task: &taskCopy})
+	// Commit it on the remote.
+	d.forwardToRemote(hostID, Cmd{Type: CmdCommitTask, ID: t.ID})
+	// Remove from local scheduler.
+	d.sched.RemoveTask(t.ID)
+	d.broadcastState()
 }
 
 // forwardToRemote sends a command to the appropriate remote daemon connection.

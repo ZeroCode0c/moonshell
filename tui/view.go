@@ -298,7 +298,11 @@ func (m Model) renderFooter() string {
 	case modeWorkDir:
 		return sPrompt.Render("  workdir › ") + m.wdInput.View() + "  " + sDim.Render("[esc] cancel")
 	case modeChoice:
-		return sDim.Render("  [↑↓/kj] navigate  [key] or [↵] select  [esc] back")
+		hint := "  [↑↓/kj] navigate  [key] or [↵] select  [esc] back"
+		if strings.HasPrefix(m.choiceTitle, "Run on") || m.choiceTitle == "Change host" {
+			hint = "  [key] select host  [esc] back to command"
+		}
+		return sDim.Render(hint)
 	case modeDep:
 		return sDim.Render("  [↑↓] navigate  [enter/space] toggle  [esc] save & close")
 	case modePool:

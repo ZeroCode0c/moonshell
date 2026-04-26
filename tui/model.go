@@ -92,6 +92,9 @@ type Model struct {
 	// template being named/renamed or having its command edited (modeTemplateName / modeTemplateEditCmd)
 	pendingTemplate *store.Template
 
+	// task waiting for host selection before being sent (after modeAdd)
+	pendingAddTask *store.Task
+
 	// host being added (modeHostAlias / modeHostSSHAddr)
 	pendingHost *store.Host
 
@@ -328,11 +331,20 @@ func (m Model) updateAdd(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, keys.Confirm):
 		val := strings.TrimSpace(m.cmdInput.Value())
-		if val != "" {
-			_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: parseInput(val, m.tasks)})
-		}
-		m.mode = modeNormal
 		m.cmdInput.Blur()
+		if val == "" {
+			m.mode = modeNormal
+			return m, nil
+		}
+		task := parseInput(val, m.tasks)
+		// If remote hosts are configured, let the user pick where to run.
+		if len(m.hosts) > 0 {
+			m.pendingAddTask = task
+			m.setupAddHostPicker()
+			return m, nil
+		}
+		_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: task})
+		m.mode = modeNormal
 		return m, nil
 	case key.Matches(msg, keys.Escape):
 		m.mode = modeNormal
@@ -757,16 +769,18 @@ func (m *Model) setupEditModal() {
 	taskID := t.ID
 	taskCmd := t.Command
 	taskWD := t.WorkDir
-	if taskWD == "" {
+	if taskWD == "" && t.HostID == "" {
 		taskWD, _ = os.Getwd()
 	}
 	taskDeps := append([]string(nil), t.DependsOn...)
+	isDraft := t.Status == store.StatusDraft
 
 	m.choiceTitle = "Edit #" + m.taskNum(taskID) + ": " + t.DisplayName()
 	m.choiceInfo = nil
 	m.choiceDanger = false
 	m.choiceCursor = 0
-	m.choiceItems = []choiceItem{
+
+	items := []choiceItem{
 		{
 			Key:   "e",
 			Label: "edit command",
@@ -802,6 +816,22 @@ func (m *Model) setupEditModal() {
 			},
 		},
 	}
+
+	// Only DRAFT tasks can have their host changed.
+	if isDraft && len(m.hosts) > 0 {
+		currentHost := m.hostAlias(t.HostID)
+		items = append(items, sep())
+		items = append(items, choiceItem{
+			Key:   "h",
+			Label: "run on host  (now: " + currentHost + ")",
+			onSelect: func(m *Model) tea.Cmd {
+				m.setupChangeHostPicker(taskID)
+				return nil
+			},
+		})
+	}
+
+	m.choiceItems = items
 	m.mode = modeChoice
 }
 
@@ -1237,6 +1267,130 @@ func (m Model) updateHostSSHAddr(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.cmdInput, cmd = m.cmdInput.Update(msg)
 	return m, cmd
+}
+
+// ── Host picker (used after add and in edit modal) ────────────────────────────
+
+// setupAddHostPicker shows a picker to choose where the pending task runs.
+func (m *Model) setupAddHostPicker() {
+	items := make([]choiceItem, 0, len(m.hosts)+2)
+
+	sendTask := func(hostID string) tea.Cmd {
+		return func() tea.Msg {
+			task := m.pendingAddTask
+			m.pendingAddTask = nil
+			if task == nil {
+				return nil
+			}
+			if hostID != "" {
+				task.HostID = hostID
+				task.WorkDir = "" // remote uses its own CWD
+			}
+			_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: task, HostID: hostID})
+			return nil
+		}
+	}
+
+	// Local is always available.
+	items = append(items, choiceItem{
+		Key:   "l",
+		Label: "local",
+		onSelect: func(m *Model) tea.Cmd {
+			m.mode = modeNormal
+			return sendTask("")
+		},
+	})
+
+	for i, h := range m.hosts {
+		host := h
+		st := m.hostStatus[h.ID]
+		dot := "○"
+		if st == daemon.HostConnected {
+			dot = "●"
+		} else if st == daemon.HostInstalling || st == daemon.HostConnecting {
+			dot = "◌"
+		}
+		label := dot + " " + host.Alias
+		if host.SSHAddr != "" {
+			label += "  (" + host.SSHAddr + ")"
+		}
+		items = append(items, choiceItem{
+			Key:   fmt.Sprintf("%d", (i+1)%10),
+			Label: label,
+			onSelect: func(m *Model) tea.Cmd {
+				m.mode = modeNormal
+				return sendTask(host.ID)
+			},
+		})
+	}
+
+	cmd := ""
+	if m.pendingAddTask != nil {
+		cmd = layout.Truncate(m.pendingAddTask.Command, 40)
+	}
+	m.choiceTitle = "Run on — " + cmd
+	m.choiceInfo = nil
+	m.choiceDanger = false
+	m.choiceOnEsc = func(m *Model) tea.Cmd {
+		// ESC → go back to editing the command
+		m.pendingAddTask = nil
+		m.mode = modeAdd
+		return m.cmdInput.Focus()
+	}
+	m.choiceItems = items
+	m.choiceCursor = firstSelectable(items)
+	m.mode = modeChoice
+}
+
+// setupChangeHostPicker opens a picker to change the host of an existing DRAFT task.
+func (m *Model) setupChangeHostPicker(taskID string) {
+	items := make([]choiceItem, 0, len(m.hosts)+2)
+
+	change := func(hostID string) tea.Cmd {
+		return func() tea.Msg {
+			_ = m.client.Send(daemon.Cmd{Type: daemon.CmdSetHost, ID: taskID, HostID: hostID})
+			return nil
+		}
+	}
+
+	items = append(items, choiceItem{
+		Key:   "l",
+		Label: "local",
+		onSelect: func(m *Model) tea.Cmd {
+			m.mode = modeNormal
+			return change("")
+		},
+	})
+
+	for i, h := range m.hosts {
+		host := h
+		st := m.hostStatus[h.ID]
+		dot := "○"
+		if st == daemon.HostConnected {
+			dot = "●"
+		} else if st == daemon.HostInstalling || st == daemon.HostConnecting {
+			dot = "◌"
+		}
+		items = append(items, choiceItem{
+			Key:   fmt.Sprintf("%d", (i+1)%10),
+			Label: dot + " " + host.Alias + "  (" + host.SSHAddr + ")",
+			onSelect: func(m *Model) tea.Cmd {
+				m.mode = modeNormal
+				return change(host.ID)
+			},
+		})
+	}
+
+	m.choiceTitle = "Change host"
+	m.choiceInfo = nil
+	m.choiceDanger = false
+	m.choiceOnEsc = func(m *Model) tea.Cmd {
+		m.setupEditModal()
+		return nil
+	}
+	m.choiceItems = items
+	m.choiceCursor = firstSelectable(items)
+	m.mode = modeChoice
 }
 
 // ── Host Manager ──────────────────────────────────────────────────────────────
