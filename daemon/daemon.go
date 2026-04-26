@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"sync"
@@ -32,6 +33,8 @@ type Daemon struct {
 	remotes  map[string]*remoteConn // hostID → connection
 	taskHost map[string]string      // taskID → hostID (for routing commands)
 	save     func()
+
+	logger *log.Logger // non-nil when --debug is active
 }
 
 type client struct {
@@ -231,6 +234,8 @@ func (d *Daemon) dispatch(conn net.Conn, enc *json.Encoder, cmd Cmd) {
 		}
 		d.sched.CommitTask(cmd.ID)
 	case CmdCommitAll:
+		// Move any DRAFT tasks with HostID to their remote daemons first.
+		d.commitAllRemoteDrafts()
 		d.sched.CommitAll()
 	case CmdPauseTask:
 		d.sched.PauseTask(cmd.ID)
@@ -368,8 +373,10 @@ func (d *Daemon) installHost(hostID string) {
 func (d *Daemon) connectRemote(h *store.Host) {
 	d.setRemoteStatus(h, HostConnecting, "connecting…")
 
-	conn, err := dialRemote(h)
+	// dialRemote returns the scanner so its internal buffer isn't discarded.
+	conn, sc, err := dialRemote(h)
 	if err != nil {
+		d.dlog("connectRemote %s: %v", h.Alias, err)
 		d.setRemoteStatus(h, HostOffline, err.Error())
 		return
 	}
@@ -386,26 +393,31 @@ func (d *Daemon) connectRemote(h *store.Host) {
 	d.mu.Unlock()
 
 	d.setRemoteStatus(h, HostConnected, "")
+	d.dlog("connectRemote %s: connected, subscribing", h.Alias)
 
 	// Subscribe to remote events.
-	_ = rc.enc.Encode(Cmd{Type: CmdSubscribe})
+	if err := rc.enc.Encode(Cmd{Type: CmdSubscribe}); err != nil {
+		d.dlog("connectRemote %s: subscribe failed: %v", h.Alias, err)
+	}
 
-	// Read events from the remote daemon.
-	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	// Read events using the SAME scanner returned by dialRemote — its internal
+	// buffer may already hold data that arrived alongside the AuthOK response.
 	for sc.Scan() {
 		var evt Evt
 		if err := json.Unmarshal(sc.Bytes(), &evt); err != nil {
+			d.dlog("connectRemote %s: unmarshal event: %v", h.Alias, err)
 			continue
 		}
+		d.dlog("connectRemote %s: evt %s", h.Alias, evt.Type)
 		d.handleRemoteEvt(h, rc, evt)
 	}
+
+	d.dlog("connectRemote %s: scanner stopped: %v", h.Alias, sc.Err())
 
 	// Connection lost.
 	d.mu.Lock()
 	if cur, ok := d.remotes[h.ID]; ok && cur == rc {
 		delete(d.remotes, h.ID)
-		// Remove task routing for this host.
 		for taskID, hostID := range d.taskHost {
 			if hostID == h.ID {
 				delete(d.taskHost, taskID)
@@ -417,32 +429,35 @@ func (d *Daemon) connectRemote(h *store.Host) {
 }
 
 // dialRemote establishes an authenticated TCP connection to the remote daemon.
-func dialRemote(h *store.Host) (net.Conn, error) {
+// It returns the scanner (not just the conn) so the caller reuses its buffer —
+// discarding the scanner would lose any bytes already read beyond the auth line.
+func dialRemote(h *store.Host) (net.Conn, *bufio.Scanner, error) {
 	conn, err := net.DialTimeout("tcp", h.TCPAddr(), 8*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	enc := json.NewEncoder(conn)
+
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 4096), 4096)
+	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
 
 	// Authenticate if the host has a token.
 	if h.Token != "" {
+		enc := json.NewEncoder(conn)
 		if err := enc.Encode(Cmd{Type: CmdAuth, Token: h.Token}); err != nil {
 			conn.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		if !sc.Scan() {
 			conn.Close()
-			return nil, fmt.Errorf("no auth response")
+			return nil, nil, fmt.Errorf("no auth response from %s", h.TCPAddr())
 		}
 		var resp Evt
 		if err := json.Unmarshal(sc.Bytes(), &resp); err != nil || resp.Type != EvtAuthOK {
 			conn.Close()
-			return nil, fmt.Errorf("authentication rejected")
+			return nil, nil, fmt.Errorf("authentication rejected by %s", h.TCPAddr())
 		}
 	}
-	return conn, nil
+	return conn, sc, nil
 }
 
 // handleRemoteEvt processes an event received from a remote daemon.
@@ -493,6 +508,17 @@ func (d *Daemon) handleRemoteEvt(h *store.Host, rc *remoteConn, evt Evt) {
 			}
 		}
 		d.mu.Unlock()
+	}
+}
+
+// commitAllRemoteDrafts moves every local DRAFT task with a HostID to its
+// remote daemon so CommitAll doesn't try to run them locally.
+func (d *Daemon) commitAllRemoteDrafts() {
+	tasks, _ := d.sched.Snapshot()
+	for _, t := range tasks {
+		if t.Status == store.StatusDraft && t.HostID != "" {
+			d.moveTaskToRemote(t)
+		}
 	}
 }
 
@@ -665,6 +691,24 @@ func (d *Daemon) hostStatusMapLocked() map[string]string {
 // Hosts returns a copy of the configured hosts list (for persistence).
 func (d *Daemon) Hosts() []*store.Host {
 	return d.hostsCopy()
+}
+
+// EnableDebug opens (or creates) logPath and routes dlog output there.
+func (d *Daemon) EnableDebug(logPath string) error {
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	d.logger = log.New(f, "[daemon] ", log.LstdFlags|log.Lmicroseconds)
+	d.logger.Println("debug logging enabled")
+	return nil
+}
+
+// dlog writes a debug log line when debug mode is active.
+func (d *Daemon) dlog(format string, args ...any) {
+	if d.logger != nil {
+		d.logger.Printf(format, args...)
+	}
 }
 
 // BroadcastLog is called by the scheduler for log lines.

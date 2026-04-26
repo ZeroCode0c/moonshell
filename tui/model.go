@@ -1272,37 +1272,28 @@ func (m Model) updateHostSSHAddr(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // ── Host picker (used after add and in edit modal) ────────────────────────────
 
 // setupAddHostPicker shows a picker to choose where the pending task runs.
+// All onSelect closures use the *Model parameter (current Bubbletea state),
+// not the receiver — this avoids stale-pointer issues with value-copied models.
 func (m *Model) setupAddHostPicker() {
 	items := make([]choiceItem, 0, len(m.hosts)+2)
-
-	sendTask := func(hostID string) tea.Cmd {
-		return func() tea.Msg {
-			task := m.pendingAddTask
-			m.pendingAddTask = nil
-			if task == nil {
-				return nil
-			}
-			if hostID != "" {
-				task.HostID = hostID
-				task.WorkDir = "" // remote uses its own CWD
-			}
-			_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: task, HostID: hostID})
-			return nil
-		}
-	}
 
 	// Local is always available.
 	items = append(items, choiceItem{
 		Key:   "l",
 		Label: "local",
 		onSelect: func(m *Model) tea.Cmd {
+			task := m.pendingAddTask
+			m.pendingAddTask = nil
 			m.mode = modeNormal
-			return sendTask("")
+			if task != nil {
+				_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: task})
+			}
+			return nil
 		},
 	})
 
 	for i, h := range m.hosts {
-		host := h
+		hostID := h.ID
 		st := m.hostStatus[h.ID]
 		dot := "○"
 		if st == daemon.HostConnected {
@@ -1310,29 +1301,35 @@ func (m *Model) setupAddHostPicker() {
 		} else if st == daemon.HostInstalling || st == daemon.HostConnecting {
 			dot = "◌"
 		}
-		label := dot + " " + host.Alias
-		if host.SSHAddr != "" {
-			label += "  (" + host.SSHAddr + ")"
+		label := dot + " " + h.Alias
+		if h.SSHAddr != "" {
+			label += "  (" + h.SSHAddr + ")"
 		}
 		items = append(items, choiceItem{
 			Key:   fmt.Sprintf("%d", (i+1)%10),
 			Label: label,
 			onSelect: func(m *Model) tea.Cmd {
+				task := m.pendingAddTask
+				m.pendingAddTask = nil
 				m.mode = modeNormal
-				return sendTask(host.ID)
+				if task != nil {
+					task.HostID = hostID
+					task.WorkDir = "" // remote daemon uses its own CWD
+					_ = m.client.Send(daemon.Cmd{Type: daemon.CmdAddTask, Task: task, HostID: hostID})
+				}
+				return nil
 			},
 		})
 	}
 
-	cmd := ""
+	cmdLabel := ""
 	if m.pendingAddTask != nil {
-		cmd = layout.Truncate(m.pendingAddTask.Command, 40)
+		cmdLabel = layout.Truncate(m.pendingAddTask.Command, 40)
 	}
-	m.choiceTitle = "Run on — " + cmd
+	m.choiceTitle = "Run on — " + cmdLabel
 	m.choiceInfo = nil
 	m.choiceDanger = false
 	m.choiceOnEsc = func(m *Model) tea.Cmd {
-		// ESC → go back to editing the command
 		m.pendingAddTask = nil
 		m.mode = modeAdd
 		return m.cmdInput.Focus()

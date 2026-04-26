@@ -28,6 +28,7 @@ func main() {
 func runDaemon(args []string) {
 	var tcpPort int
 	var token string
+	var debug bool
 
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -41,6 +42,8 @@ func runDaemon(args []string) {
 				i++
 				token = args[i]
 			}
+		case "--debug":
+			debug = true
 		}
 	}
 
@@ -97,6 +100,15 @@ func runDaemon(args []string) {
 	sockPath := store.SocketPath()
 	dmn := daemon.New(sched, st, sockPath, token, state.Hosts, saveState)
 	dmnRef = dmn
+
+	if debug {
+		logPath := store.DataDir() + "/daemon.log"
+		if err := dmn.EnableDebug(logPath); err != nil {
+			fmt.Fprintln(os.Stderr, "debug log:", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "debug log:", logPath)
+		}
+	}
 
 	// Start TCP listener if a port was specified.
 	if tcpPort > 0 {
