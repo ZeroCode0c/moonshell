@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. moonshell
+        2. a → `rsync -a big/ /mnt/backup/`
+        3. r
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: moonshell version
+      description: Output of `moonshell version`
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, terminal and shell
+      placeholder: Ubuntu 24.04, kitty, zsh 5.9
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug log
+      description: Start the daemon with `moonshell daemon --debug` and paste the relevant part of `~/.cache/moonshell/daemon.log`. Remove anything private (hosts, paths, tokens).
+      render: text

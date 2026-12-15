@@ -1,0 +1,27 @@
+# binaries
+/moonshell
+/cmd/moonshell/moonshell
+/dist/
+*.exe
+*.test
+
+# legacy name
+shellscheduler
+
+# coverage / profiles
+*.out
+coverage.*
+*.prof
+
+# archives
+*.7z
+*.tar.gz
+*.tar.zst
+*.zip
+
+# editors / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
