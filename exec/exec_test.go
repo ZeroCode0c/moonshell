@@ -3,6 +3,7 @@ package exec
 import (
 	"bytes"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -46,12 +47,15 @@ func TestResolveShell(t *testing.T) {
 		if got == "" {
 			t.Fatal("ResolveShell(\"\") returned empty")
 		}
-		if got == "/bin/bash" {
-			t.Error("ResolveShell(\"\") must not hardcode /bin/bash — it doesn't exist on NixOS")
-		}
 		// On any machine with `getent`, this must match the passwd entry —
 		// not just $SHELL, which can go stale on a long-running daemon.
 		want := loginShell()
+		// /bin/bash is a fine answer when it really is the login shell (CI
+		// runners, most distros); it must just never be a hardcoded guess,
+		// since it doesn't exist on NixOS.
+		if got == "/bin/bash" && want != "/bin/bash" && os.Getenv("SHELL") != "/bin/bash" {
+			t.Error("ResolveShell(\"\") must not hardcode /bin/bash — it doesn't exist on NixOS")
+		}
 		if want != "" && got != want {
 			t.Errorf("ResolveShell(\"\") = %q, want login shell %q", got, want)
 		}
