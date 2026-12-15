@@ -70,6 +70,14 @@ install -Dm755 moonshell ~/.local/bin/moonshell
 go install github.com/ZeroCode0c/moonshell/cmd/moonshell@latest
 ```
 
+**With Nix** (flake):
+
+```bash
+nix run github:ZeroCode0c/moonshell
+# or: inputs.moonshell.url = "github:ZeroCode0c/moonshell";
+#     and install moonshell.packages.${system}.default
+```
+
 **From source:**
 
 ```bash

@@ -21,6 +21,8 @@ First public version.
 - `moonshell version` and `moonshell help`.
 - Experimental remote hosts (hub-and-spoke over TCP with a token, install over SSH).
 
+- `flake.nix`: Nix package (runs the whole test suite).
+
 ### Security
 
 - The daemon socket is created `0600` and the data directory `0700`, regardless of umask.

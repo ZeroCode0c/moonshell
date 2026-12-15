@@ -42,6 +42,11 @@ XDG_CACHE_HOME=/tmp/ms-cache XDG_CONFIG_HOME=/tmp/ms-config ./moonshell
   [Conventional Commits](https://www.conventionalcommits.org/) style (`feat:`, `fix:`,
   `docs:`…) is preferred because the release notes are built from it.
 
+## Nix
+
+`flake.nix` builds the package and runs every test. When `go.mod`/`go.sum` change, update
+`vendorHash`: set it to `pkgs.lib.fakeHash`, run `nix build`, and paste the hash it reports.
+
 ## Releases
 
 Maintainers tag `vX.Y.Z` on `main`; the `release` workflow runs the tests and publishes
