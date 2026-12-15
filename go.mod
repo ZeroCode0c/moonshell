@@ -1,13 +1,13 @@
 module github.com/ZeroCode0c/moonshell
 
-go 1.22.0
+go 1.23
 
 require (
 	github.com/charmbracelet/bubbles v0.20.0
 	github.com/charmbracelet/bubbletea v1.1.0
 	github.com/charmbracelet/lipgloss v0.13.0
 	github.com/creack/pty v1.1.24
-	github.com/mattn/go-runewidth v0.0.23
+	github.com/mattn/go-runewidth v0.0.33
 )
 
 require (
