@@ -18,7 +18,7 @@ jobs:
           - go-version-file: go.mod # the minimum version we support
           - go-version: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ matrix.go-version-file }}
@@ -36,7 +36,7 @@ jobs:
       matrix:
         goarch: [amd64, arm64, arm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
